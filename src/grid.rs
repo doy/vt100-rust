@@ -828,6 +828,16 @@ impl Grid {
         self.row_clamp();
     }
 
+    /// Down `count` rows without scrolling, for VPR. As in xterm's `CursorSet`
+    /// the row stops at the bottom of the screen, or at the bottom of the
+    /// scroll region while the origin mode is on, and the column is brought
+    /// back inside the screen, which ends a pending wrap.
+    pub fn row_inc_set(&mut self, count: u16) {
+        self.pos.row = self.pos.row.saturating_add(count);
+        self.row_clamp_bottom(self.origin_mode);
+        self.col_clamp();
+    }
+
     pub fn col_inc(&mut self, count: u16) {
         self.pos.col = self.pos.col.saturating_add(count);
     }

@@ -1274,6 +1274,21 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
         self.screen.grid_mut().col_set(col - 1);
     }
 
+    // CSI a (HPR - Horizontal Position Relative). xterm moves to the column
+    // like HPA does; with no left and right margins here that is what CUF
+    // does too, a step right clamped to the last column.
+    pub(crate) fn hpr(&mut self, offset: u16) {
+        self.cuf(offset);
+    }
+
+    // CSI e (VPR - Vertical Position Relative). Unlike CUD this is a move to
+    // a row, as xterm does it, and not a step down that stops at the bottom
+    // of the scroll region: it can pass the bottom margin, up to the screen
+    // edge, and stops at the margin only while the origin mode is on.
+    pub(crate) fn vpr(&mut self, offset: u16) {
+        self.screen.grid_mut().row_inc_set(offset);
+    }
+
     // CSI `  (HPA - Horizontal Position Absolute, equivalent to CHA)
     pub(crate) fn hpa(&mut self, col: u16) {
         self.cha(col);
