@@ -102,6 +102,8 @@ pub struct Screen {
     /// Each link by its number; one cleared stays as `None`, so a cell
     /// still holding its number links to nothing rather than a later link.
     hyperlinks: Vec<Option<Hyperlink>>,
+    /// The `link` DECSC saved, restored with the cursor by DECRC.
+    saved_link: u16,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -135,6 +137,7 @@ impl Screen {
 
             link: 0,
             hyperlinks: Vec::new(),
+            saved_link: 0,
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -706,6 +709,7 @@ impl Screen {
     pub fn clear_hyperlinks(&mut self) {
         self.hyperlinks.fill(None);
         self.link = 0;
+        self.saved_link = 0;
     }
 
     /// OSC 8: text written from here on links to `uri` (`params` may give it
@@ -877,11 +881,13 @@ impl Screen {
     fn save_cursor(&mut self) {
         self.grid_mut().save_cursor();
         self.saved_attrs = self.attrs;
+        self.saved_link = self.link;
     }
 
     fn restore_cursor(&mut self) {
         self.grid_mut().restore_cursor();
         self.attrs = self.saved_attrs;
+        self.link = self.saved_link;
     }
 
     fn set_mode(&mut self, mode: u8) {

@@ -77,3 +77,21 @@ fn cleared_links_link_nothing_and_their_numbers_stay_unused() {
         "the old cell does not take the new link"
     );
 }
+
+#[test]
+fn decsc_saves_the_link_and_decrc_restores_it() {
+    let mut parser = helpers::new(3, 20, 0);
+    parser.process(b"\x1b]8;;u\x1b\\\x1b7\x1b]8;;\x1b\\\r\na\x1b8b");
+    let screen = parser.screen();
+    assert_eq!(link(screen, 1, 0), None, "the close took effect");
+    assert_eq!(link(screen, 0, 0), Some(("u".to_owned(), None)));
+}
+
+#[test]
+fn a_link_saved_before_clearing_is_not_restored() {
+    let mut parser = helpers::new(3, 20, 0);
+    parser.process(b"\x1b]8;;u\x1b\\\x1b7");
+    parser.screen_mut().clear_hyperlinks();
+    parser.process(b"\x1b8a");
+    assert_eq!(parser.screen().cell(0, 0).unwrap().hyperlink_id(), None);
+}
