@@ -103,6 +103,20 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                     params,
                     self.screen.grid().size(),
                 )),
+                // SCOSC and SCORC: the same as ESC 7 and ESC 8. With
+                // parameters `CSI Pl ; Pr s` is DECSLRM (set left and right
+                // margins), which this crate does not implement, and xterm
+                // does not take any form with a parameter for a save or a
+                // restore (without DECSLRM mode), so those go to
+                // `unhandled_csi`. The kitty keyboard protocol's `CSI ? u`
+                // starts with a private parameter byte, which `vte` passes
+                // in the intermediates, so it does not reach here. `vte` reports
+                // an omitted parameter as 0, the same as a written 0, so
+                // `CSI 0 s` saves here; xterm, with DECLRMM off, does not save
+                // for it (its omitted parameter is a default and a written 0
+                // is not).
+                's' if has_no_params(params) => self.decsc(),
+                'u' if has_no_params(params) => self.decrc(),
                 't' => {
                     let mut params_iter = params.iter();
                     let op =
@@ -227,6 +241,13 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
             }
         }
     }
+}
+
+/// Whether the sequence has no parameter (`CSI s`) or one that is 0. `vte`
+/// reports an omitted parameter as a single `0`, so it cannot tell `CSI s`
+/// from `CSI 0 s`.
+fn has_no_params(params: &vte::Params) -> bool {
+    params.len() <= 1 && params.iter().all(|p| p.iter().all(|&v| v == 0))
 }
 
 fn canonicalize_params_1(params: &vte::Params, default: u16) -> u16 {
