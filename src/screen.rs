@@ -1274,6 +1274,11 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
         self.screen.grid_mut().col_set(col - 1);
     }
 
+    // CSI Z (CBT - Cursor Backward Tabulation)
+    pub(crate) fn cbt(&mut self, count: u16) {
+        self.screen.grid_mut().col_tab_back(count);
+    }
+
     // CSI `  (HPA - Horizontal Position Absolute, equivalent to CHA)
     pub(crate) fn hpa(&mut self, col: u16) {
         self.cha(col);

@@ -847,6 +847,18 @@ impl Grid {
         self.col_clamp();
     }
 
+    /// Back to the previous multiple of 8, `count` times (CBT). Tab stops are
+    /// fixed at every 8th column, as for `col_tab`.
+    pub fn col_tab_back(&mut self, count: u16) {
+        self.col_clamp();
+        for _ in 0..count {
+            if self.pos.col == 0 {
+                break;
+            }
+            self.pos.col = (self.pos.col - 1) / 8 * 8;
+        }
+    }
+
     pub fn col_set(&mut self, i: u16) {
         self.pos.col = i;
         self.col_clamp();
