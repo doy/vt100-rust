@@ -148,3 +148,66 @@ fn rep() {
     assert_eq!(vt2.screen().rows(0, 80).next().unwrap(), "");
     assert_eq!(vt2.screen().cursor_position(), (0, 0));
 }
+
+#[test]
+fn hpr_vpr() {
+    let mut vt = helpers::new(5, 10, 0);
+
+    // HPR (CSI a) and VPR (CSI e) move like CUF and CUD, with full-screen
+    // margins
+    vt.process(b"\x1b[2a");
+    assert_eq!(vt.screen().cursor_position(), (0, 2));
+    vt.process(b"\x1b[3e");
+    assert_eq!(vt.screen().cursor_position(), (3, 2));
+    vt.process(b"\x1b[a\x1b[e");
+    assert_eq!(vt.screen().cursor_position(), (4, 3));
+
+    // and stop at the edges of the screen
+    vt.process(b"\x1b[100a\x1b[100e");
+    assert_eq!(vt.screen().cursor_position(), (4, 9));
+}
+
+#[test]
+fn vpr_is_not_stopped_by_the_bottom_of_the_scroll_region() {
+    let mut vt = helpers::new(6, 10, 0);
+
+    // CUD stops at the bottom margin of the scroll region the cursor is in;
+    // VPR, a move to a row, can pass the bottom margin, up to the screen edge
+    vt.process(b"\x1b[2;3r\x1b[2;1H\x1b[4B");
+    assert_eq!(vt.screen().cursor_position(), (2, 0));
+    vt.process(b"\x1b[2;1H\x1b[4e");
+    assert_eq!(vt.screen().cursor_position(), (5, 0));
+}
+
+#[test]
+fn vpr_stops_at_the_bottom_of_the_scroll_region_in_origin_mode() {
+    let mut vt = helpers::new(6, 10, 0);
+
+    // with DECOM on the cursor is kept inside the region (xterm stops at the
+    // bottom margin); setting the mode homes the cursor to the region's top
+    vt.process(b"\x1b[2;3r\x1b[?6h");
+    assert_eq!(vt.screen().cursor_position(), (1, 0));
+    vt.process(b"\x1b[4e");
+    assert_eq!(vt.screen().cursor_position(), (2, 0));
+
+    // and with it off again, to the bottom of the screen
+    vt.process(b"\x1b[?6l\x1b[2;1H\x1b[9e");
+    assert_eq!(vt.screen().cursor_position(), (5, 0));
+}
+
+#[test]
+fn hpr_and_vpr_end_a_pending_wrap() {
+    // `ABCD` fills a 4-column row and leaves the wrap pending; a cursor
+    // move ends it, and the next character is written where the cursor is
+    let mut vt = helpers::new(5, 4, 0);
+    vt.process(b"ABCD\x1b[e");
+    assert_eq!(vt.screen().cursor_position(), (1, 3));
+    vt.process(b"X");
+    assert_eq!(vt.screen().rows(0, 4).nth(1).unwrap(), "   X");
+
+    let mut vt = helpers::new(5, 4, 0);
+    vt.process(b"ABCD\x1b[a");
+    assert_eq!(vt.screen().cursor_position(), (0, 3));
+    vt.process(b"X");
+    assert_eq!(vt.screen().rows(0, 4).next().unwrap(), "ABCX");
+}
