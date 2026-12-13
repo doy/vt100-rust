@@ -148,3 +148,57 @@ fn rep() {
     assert_eq!(vt2.screen().rows(0, 80).next().unwrap(), "");
     assert_eq!(vt2.screen().cursor_position(), (0, 0));
 }
+
+#[test]
+fn scosc_scorc() {
+    let mut vt = helpers::new(3, 20, 0);
+
+    // CSI s and CSI u save and restore the cursor like ESC 7 and ESC 8
+    vt.process(b"ab\x1b[scd\r\nef\x1b[uX");
+    assert_eq!(vt.screen().rows(0, 20).next().unwrap(), "abXd");
+    assert_eq!(vt.screen().cursor_position(), (0, 3));
+
+    // the kitty keyboard protocol query, CSI ? u, is not a restore
+    let mut vt = helpers::new(3, 20, 0);
+    vt.process(b"ab\x1b[scd\x1b[?u");
+    assert_eq!(vt.screen().cursor_position(), (0, 4));
+
+    // the two forms share one saved position: CSI s then ESC 8, and
+    // ESC 7 then CSI u
+    let mut vt = helpers::new(3, 20, 0);
+    vt.process(b"ab\x1b[scd\r\n\x1b8");
+    assert_eq!(vt.screen().cursor_position(), (0, 2));
+    vt.process(b"\x1b[2;5H\x1b7\x1b[1;1H\x1b[u");
+    assert_eq!(vt.screen().cursor_position(), (1, 4));
+}
+
+#[test]
+fn scosc_scorc_with_parameters_are_not_a_save_or_a_restore() {
+    #[derive(Default)]
+    struct Callbacks(Vec<String>);
+    impl vt100::Callbacks for Callbacks {
+        fn unhandled_csi(
+            &mut self,
+            _: &mut vt100::Screen,
+            _: Option<u8>,
+            _: Option<u8>,
+            params: &[&[u16]],
+            c: char,
+        ) {
+            self.0.push(format!("{params:?} {c}"));
+        }
+    }
+
+    // CSI Pl ; Pr s (DECSLRM) and CSI 1 u do not save or restore; the
+    // cursor stays where it was and the sequences are reported
+    let mut vt = helpers::new_with_callbacks(3, 20, 0, Callbacks::default());
+    vt.process(b"ab\x1b[1;10scd\x1b[1uX");
+    assert_eq!(vt.screen().rows(0, 20).next().unwrap(), "abcdX");
+    assert_eq!(vt.callbacks().0, ["[[1], [10]] s", "[[1]] u"]);
+
+    // an explicit 0 is the same as none, as `vte` reports them alike (xterm
+    // does not save or restore for a written 0)
+    let mut vt = helpers::new(3, 20, 0);
+    vt.process(b"ab\x1b[0scd\x1b[0uX");
+    assert_eq!(vt.screen().rows(0, 20).next().unwrap(), "abXd");
+}
