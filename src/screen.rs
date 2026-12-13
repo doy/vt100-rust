@@ -1,5 +1,5 @@
 use crate::term::BufWrite as _;
-use alloc::{string::String, string::ToString as _};
+use alloc::{string::String, string::ToString as _, vec::Vec};
 use unicode_width::UnicodeWidthChar as _;
 
 const MODE_APPLICATION_KEYPAD: u8 = 0b0000_0001;
@@ -77,6 +77,16 @@ pub enum CursorStyle {
     SteadyVerticalBar,
 }
 
+/// An OSC 8 hyperlink: where it points, and the `id` it was given, which
+/// joins its pieces when the text of one link is broken up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hyperlink {
+    /// Where the link points.
+    pub uri: String,
+    /// The `id` parameter it was given, if any.
+    pub id: Option<String>,
+}
+
 /// Represents the overall terminal state.
 #[derive(Clone, Debug)]
 pub struct Screen {
@@ -85,6 +95,15 @@ pub struct Screen {
 
     attrs: crate::attrs::Attrs,
     saved_attrs: crate::attrs::Attrs,
+
+    /// The OSC 8 hyperlink text is written under, as a cell keeps it (an
+    /// index into `hyperlinks` plus one; 0 for none).
+    link: u16,
+    /// Each link by its number; one cleared stays as `None`, so a cell
+    /// still holding its number links to nothing rather than a later link.
+    hyperlinks: Vec<Option<Hyperlink>>,
+    /// The `link` DECSC saved, restored with the cursor by DECRC.
+    saved_link: u16,
 
     modes: u8,
     mouse_protocol_mode: MouseProtocolMode,
@@ -115,6 +134,10 @@ impl Screen {
 
             attrs: crate::attrs::Attrs::default(),
             saved_attrs: crate::attrs::Attrs::default(),
+
+            link: 0,
+            hyperlinks: Vec::new(),
+            saved_link: 0,
 
             modes: 0,
             mouse_protocol_mode: MouseProtocolMode::default(),
@@ -670,6 +693,62 @@ impl Screen {
         self.grid().visible_cell(crate::grid::Pos { row, col })
     }
 
+    /// Returns the hyperlink a cell's [`Cell::hyperlink_id`] names.
+    ///
+    /// [`Cell::hyperlink_id`]: crate::Cell::hyperlink_id
+    #[must_use]
+    pub fn hyperlink(&self, id: core::num::NonZeroU16) -> Option<&Hyperlink> {
+        self.hyperlinks.get(usize::from(id.get()) - 1)?.as_ref()
+    }
+
+    /// Forgets every hyperlink: the cells written under one link to nothing
+    /// from now on, as does text written before the next OSC 8. A later link
+    /// is never given a number one of them had, so clearing frees no
+    /// numbers: once the table has been filled, new links stay unlinked
+    /// until the screen is reset.
+    pub fn clear_hyperlinks(&mut self) {
+        self.hyperlinks.fill(None);
+        self.link = 0;
+        self.saved_link = 0;
+    }
+
+    /// OSC 8: text written from here on links to `uri` (`params` may give it
+    /// an `id`), or with an empty `uri` to nothing. Each distinct link is
+    /// kept once. Once `u16::MAX` links are kept, a new one is not added
+    /// and text written under it is unlinked; a link already kept is still
+    /// found.
+    pub(crate) fn set_hyperlink(&mut self, params: &[u8], uri: &[u8]) {
+        if uri.is_empty() {
+            self.link = 0;
+            return;
+        }
+        let id = params
+            .split(|&b| b == b':')
+            .find_map(|p| p.strip_prefix(b"id="))
+            .map(|id| String::from_utf8_lossy(id).into_owned());
+        let link = Hyperlink {
+            uri: String::from_utf8_lossy(uri).into_owned(),
+            id,
+        };
+        let index = match self
+            .hyperlinks
+            .iter()
+            .position(|h| h.as_ref() == Some(&link))
+        {
+            Some(index) => index,
+            None if self.hyperlinks.len() < usize::from(u16::MAX) => {
+                self.hyperlinks.push(Some(link));
+                self.hyperlinks.len() - 1
+            }
+            None => {
+                self.link = 0;
+                return;
+            }
+        };
+        self.link = u16::try_from(index + 1)
+            .expect("the table never holds more than u16::MAX links");
+    }
+
     /// Returns whether the text in row `row` should wrap to the next line.
     #[must_use]
     pub fn row_wrapped(&self, row: u16) -> bool {
@@ -802,11 +881,13 @@ impl Screen {
     fn save_cursor(&mut self) {
         self.grid_mut().save_cursor();
         self.saved_attrs = self.attrs;
+        self.saved_link = self.link;
     }
 
     fn restore_cursor(&mut self) {
         self.grid_mut().restore_cursor();
         self.attrs = self.saved_attrs;
+        self.link = self.saved_link;
     }
 
     fn set_mode(&mut self, mode: u8) {
@@ -926,16 +1007,11 @@ impl Screen {
     ) {
         if new_pos.col == 0 {
             let attrs = self.attrs;
-            let contents = self
-                .grid()
-                .drawing_cell(old_pos)
-                .unwrap()
-                .contents()
-                .to_string();
-            self.grid_mut()
-                .drawing_cell_mut(new_pos)
-                .unwrap()
-                .set_contents(&contents, attrs);
+            let old = self.grid().drawing_cell(old_pos).unwrap();
+            let (contents, link) = (old.contents().to_string(), old.link());
+            let new = self.grid_mut().drawing_cell_mut(new_pos).unwrap();
+            new.set_contents(&contents, attrs);
+            new.set_link(link);
             self.grid_mut()
                 .drawing_cell_mut(old_pos)
                 .unwrap()
@@ -956,6 +1032,7 @@ impl Screen {
     ) {
         let size = self.grid().size();
         let attrs = self.attrs;
+        let link = self.link;
 
         if base_pos.col > 0 {
             let prev_cell = self
@@ -1001,6 +1078,7 @@ impl Screen {
             let next_cell_was_wide = next_cell.is_wide();
             next_cell.clear(crate::attrs::Attrs::default());
             next_cell.set_wide_continuation(true);
+            next_cell.set_link(link);
             if next_cell_was_wide {
                 let next_next_cell = self
                     .grid_mut()
@@ -1088,11 +1166,10 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
             cell_was_wide =
                 screen.grid().drawing_cell(base_pos).unwrap().is_wide();
 
-            screen
-                .grid_mut()
-                .drawing_cell_mut(base_pos)
-                .unwrap()
-                .set(c, attrs);
+            let link = screen.link;
+            let cell = screen.grid_mut().drawing_cell_mut(base_pos).unwrap();
+            cell.set(c, attrs);
+            cell.set_link(link);
             screen.last_char = Some(c);
             screen.grid_mut().col_inc(width);
         } else {
@@ -1589,5 +1666,51 @@ fn u16_to_u8(i: u16) -> Option<u8> {
     } else {
         // safe because we just ensured that the value fits in a u8
         Some(i.try_into().unwrap())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Hyperlink, Screen};
+    use alloc::format;
+
+    fn screen_holding(links: u16) -> Screen {
+        let size = crate::grid::Size {
+            rows: core::num::NonZeroU16::new(1).unwrap(),
+            cols: core::num::NonZeroU16::new(1).unwrap(),
+        };
+        let mut screen = Screen::new(size, 0);
+        screen.hyperlinks = (0..links)
+            .map(|i| {
+                Some(Hyperlink {
+                    uri: format!("u{i}"),
+                    id: None,
+                })
+            })
+            .collect();
+        screen
+    }
+
+    #[test]
+    fn the_last_number_is_given_out_and_then_no_more() {
+        let mut screen = screen_holding(u16::MAX - 1);
+        screen.set_hyperlink(b"", b"new");
+        assert_eq!(screen.link, u16::MAX);
+        assert_eq!(screen.hyperlinks.len(), usize::from(u16::MAX));
+        screen.set_hyperlink(b"", b"newer");
+        assert_eq!(screen.link, 0);
+        assert_eq!(screen.hyperlinks.len(), usize::from(u16::MAX));
+    }
+
+    #[test]
+    fn a_full_table_still_finds_a_link_it_holds() {
+        let mut screen = screen_holding(u16::MAX);
+        screen.set_hyperlink(b"", b"u6");
+        assert_eq!(screen.link, 7);
+        screen.set_hyperlink(b"", b"unknown");
+        assert_eq!(screen.link, 0, "not left at the previous link");
+        assert_eq!(screen.hyperlinks.len(), usize::from(u16::MAX));
+        screen.set_hyperlink(b"", format!("u{}", u16::MAX - 1).as_bytes());
+        assert_eq!(screen.link, u16::MAX);
     }
 }
