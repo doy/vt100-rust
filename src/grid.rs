@@ -769,12 +769,8 @@ impl Grid {
         if top < bottom {
             self.scroll_top = top;
             self.scroll_bottom = bottom;
-        } else {
-            self.scroll_top = 0;
-            self.scroll_bottom = self.size().rows() - 1;
+            self.set_pos(Pos { row: 0, col: 0 });
         }
-        self.pos.row = self.scroll_top;
-        self.pos.col = 0;
     }
 
     fn in_scroll_region(&self) -> bool {
