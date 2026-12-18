@@ -13,6 +13,54 @@ fn origin_mode() {
 }
 
 #[test]
+fn decstbm_homes_the_cursor() {
+    let mut parser = helpers::new(6, 10, 0);
+    parser.process(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[5;7H");
+    parser.process(b"\x1b[2;4r");
+    assert_eq!(parser.screen().cursor_position(), (0, 0));
+
+    // the region is in effect: a line feed on its last row scrolls only it
+    parser.process(b"\x1b[4;1H\n");
+    assert_eq!(parser.screen().contents(), "1\n3\n4\n\n5\n6");
+    assert_eq!(parser.screen().cursor_position(), (3, 0));
+}
+
+#[test]
+fn decstbm_homes_the_cursor_in_origin_mode() {
+    let mut parser = helpers::new(6, 10, 0);
+    parser.process(b"\x1b[?6h\x1b[5;7H");
+    parser.process(b"\x1b[2;4r");
+    assert_eq!(parser.screen().cursor_position(), (1, 0));
+
+    // the new region replaces the old one before the cursor is homed
+    parser.process(b"\x1b[3;7H\x1b[4;6r");
+    assert_eq!(parser.screen().cursor_position(), (3, 0));
+}
+
+#[test]
+fn decstbm_ignores_an_invalid_region() {
+    let mut parser = helpers::new(6, 10, 0);
+    parser.process(b"1\r\n2\r\n3\r\n4\r\n5\r\n6");
+    parser.process(b"\x1b[2;4r\x1b[3;6H");
+    assert_eq!(parser.screen().cursor_position(), (2, 5));
+
+    for invalid in [&b"\x1b[4;4r"[..], b"\x1b[5;2r", b"\x1b[7;9r"] {
+        parser.process(invalid);
+        assert_eq!(parser.screen().cursor_position(), (2, 5));
+    }
+
+    // the previous region is still in effect
+    parser.process(b"\x1b[4;1H\n");
+    assert_eq!(parser.screen().contents(), "1\n3\n4\n\n5\n6");
+
+    // also in origin mode, where the cursor is relative to the region
+    parser.process(b"\x1b[?6h\x1b[2;3H");
+    assert_eq!(parser.screen().cursor_position(), (2, 2));
+    parser.process(b"\x1b[3;3r");
+    assert_eq!(parser.screen().cursor_position(), (2, 2));
+}
+
+#[test]
 fn scrollback() {
     let mut parser = helpers::new(24, 80, 10);
 
