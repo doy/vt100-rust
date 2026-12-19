@@ -7,6 +7,7 @@ const MODE_APPLICATION_CURSOR: u8 = 0b0000_0010;
 const MODE_HIDE_CURSOR: u8 = 0b0000_0100;
 const MODE_ALTERNATE_SCREEN: u8 = 0b0000_1000;
 const MODE_BRACKETED_PASTE: u8 = 0b0001_0000;
+const MODE_INSERT: u8 = 0b0010_0000;
 
 /// The xterm mouse handling mode currently in use.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
@@ -1083,6 +1084,9 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
             let wrap = screen.new_character_should_wrap(width);
             let on_row = Self::on_row(screen, &mut self.callbacks);
             screen.grid_mut().col_wrap(width, wrap, on_row);
+            if screen.mode(MODE_INSERT) {
+                screen.grid_mut().insert_cells(width);
+            }
             // col_wrap always sets self.grid().pos() to a valid cell
             base_pos = screen.grid().pos();
             cell_was_wide =
@@ -1137,6 +1141,11 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
                 // col_wrap always leaves self.grid().pos() on a valid cell,
                 // so .drawing_cell(new_pos).unwrap() will always be valid.
                 let new_pos = screen.grid().pos();
+                if screen.mode(MODE_INSERT) {
+                    // On wrap the whole character moves to the next row.
+                    let extra = if new_pos.col == 0 { 2 } else { 1 };
+                    screen.grid_mut().insert_cells(extra);
+                }
                 screen.wrap_widened_cell(base_pos, new_pos);
                 if new_pos.col == 0 {
                     base_pos = new_pos;
@@ -1367,6 +1376,26 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
     // CSI d
     pub fn vpa(&mut self, row: u16) {
         self.screen.grid_mut().row_set(row - 1);
+    }
+
+    // CSI h / CSI l
+    pub fn ansi_mode(
+        &mut self,
+        params: &vte::Params,
+        set: bool,
+        unhandled: impl FnOnce(&mut Self),
+    ) {
+        let mut unknown = false;
+        for param in params {
+            match param {
+                [4] if set => self.screen.set_mode(MODE_INSERT),
+                [4] => self.screen.clear_mode(MODE_INSERT),
+                _ => unknown = true,
+            }
+        }
+        if unknown {
+            unhandled(self);
+        }
     }
 
     // CSI ? h
