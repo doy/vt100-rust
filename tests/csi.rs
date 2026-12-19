@@ -148,3 +148,32 @@ fn rep() {
     assert_eq!(vt2.screen().rows(0, 80).next().unwrap(), "");
     assert_eq!(vt2.screen().cursor_position(), (0, 0));
 }
+
+#[test]
+fn insert_mode() {
+    let mut vt = helpers::new(3, 6, 0);
+    vt.process(b"ABC\r\x1b[4hX");
+    assert_eq!(vt.screen().contents(), "XABC");
+    vt.process(b"\x1b[4lY");
+    assert_eq!(vt.screen().contents(), "XYBC");
+}
+
+#[test]
+fn insert_mode_character_width() {
+    let mut vt = helpers::new(3, 6, 0);
+    vt.process("abcdef\r\x1b[4h界e\u{301}".as_bytes());
+    assert_eq!(vt.screen().contents(), "界e\u{301}abc");
+    assert_eq!(vt.screen().cursor_position(), (0, 3));
+}
+
+#[test]
+fn insert_mode_widened_character() {
+    let mut vt = helpers::new(3, 6, 0);
+    vt.process("ABC\r\x1b[4h❤\u{fe0f}".as_bytes());
+    assert_eq!(vt.screen().contents(), "❤\u{fe0f}ABC");
+    assert_eq!(vt.screen().cursor_position(), (0, 2));
+
+    vt.process("\x1b[2;1HXYZ\x1b[1;6H❤\u{fe0f}".as_bytes());
+    assert_eq!(vt.screen().cell(1, 2).unwrap().contents(), "X");
+    assert_eq!(vt.screen().cursor_position(), (1, 2));
+}
