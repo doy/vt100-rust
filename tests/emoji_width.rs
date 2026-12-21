@@ -99,3 +99,42 @@ fn vs16_emoji_wrapping() {
     assert_eq!(cell(&parser, 1, 2), ("b".into(), false, false));
     assert_eq!(parser.screen().cursor_position(), (1, 2));
 }
+
+#[test]
+fn vs16_emoji_wrapping_scrolls() {
+    let emoji = ("\u{2764}\u{FE0F}".into(), true, false);
+    let continuation = (String::new(), false, true);
+    for (rows, setup, emoji_row) in [
+        (3, "\x1b[3;4H", 2),
+        (4, "\x1b[2;3r\x1b[3;4H", 2),
+        (1, "", 0),
+    ] {
+        for alternate in ["", "\x1b[?1049h"] {
+            let mut parser = helpers::new(rows, 4, 0);
+            parser.process(format!("{alternate}{setup}").as_bytes());
+            parser.process("\x1b[31m\u{2764}\u{FE0F}".as_bytes());
+
+            assert_eq!(cell(&parser, emoji_row, 0), emoji);
+            assert_eq!(cell(&parser, emoji_row, 1), continuation);
+            assert_eq!(
+                parser.screen().cell(emoji_row, 0).unwrap().fgcolor(),
+                vt100::Color::Idx(1)
+            );
+            assert_eq!(parser.screen().cursor_position(), (emoji_row, 2));
+            for row in 0..rows {
+                assert!(!parser.screen().cell(row, 3).unwrap().is_wide());
+                parser.process(format!("\x1b[{};4Hx", row + 1).as_bytes());
+                assert_eq!(cell(&parser, row, 3), ("x".into(), false, false));
+            }
+        }
+    }
+}
+
+#[test]
+fn vs16_emoji_in_one_column_is_dropped() {
+    let mut parser = helpers::new(2, 1, 0);
+    parser.process("\u{2764}\u{FE0F}".as_bytes());
+    assert_eq!(parser.screen().contents(), "");
+    parser.process(b"\x1b[Hx");
+    assert_eq!(parser.screen().contents(), "x");
+}
